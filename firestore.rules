@@ -1,0 +1,1414 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Core Primitives
+    // -------------------------------------------------------------------------
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidCode(code, minLen, maxLen) {
+      return code is string && code.size() >= minLen && code.size() <= maxLen && code.matches('^[A-Z0-9\\-_]+$');
+    }
+
+    function isValidDateStr(d) {
+      return d is string && d.size() >= 8 && d.size() <= 20 && d.matches('^\\d{4}-\\d{2}-\\d{2}$');
+    }
+
+    function isOptionalDateStr(d) {
+      return d is string && (d == '' || (d.size() >= 8 && d.size() <= 20 && d.matches('^\\d{4}-\\d{2}-\\d{2}$')));
+    }
+
+    function isNonEmptyString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    // -------------------------------------------------------------------------
+    // Master Gate & Role Helpers (Workspace-Scoped RBAC)
+    // -------------------------------------------------------------------------
+    function workspaceExists(workspaceId) {
+      return exists(/databases/$(database)/documents/workspaces/$(workspaceId));
+    }
+
+    function isWorkspaceOwner(workspaceId) {
+      return workspaceExists(workspaceId) &&
+        get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.ownerId == request.auth.uid;
+    }
+
+    function isWorkspaceMember(workspaceId) {
+      return exists(/databases/$(database)/documents/workspaces/$(workspaceId)/members/$(request.auth.uid));
+    }
+
+    function memberRole(workspaceId) {
+      return get(/databases/$(database)/documents/workspaces/$(workspaceId)/members/$(request.auth.uid)).data.role;
+    }
+
+    function isSponsorLead(workspaceId) {
+      return isWorkspaceOwner(workspaceId) ||
+        (isWorkspaceMember(workspaceId) && memberRole(workspaceId) == 'sponsor_lead');
+    }
+
+    function isLeadOrPi(workspaceId) {
+      return isSponsorLead(workspaceId) ||
+        (isWorkspaceMember(workspaceId) && memberRole(workspaceId) == 'pi');
+    }
+
+    function isClinicalStaff(workspaceId) {
+      return isWorkspaceOwner(workspaceId) ||
+        (isWorkspaceMember(workspaceId) && memberRole(workspaceId) in ['sponsor_lead', 'cra_monitor', 'site_coordinator', 'pi']);
+    }
+
+    function memberAssignedSite(workspaceId) {
+      return get(/databases/$(database)/documents/workspaces/$(workspaceId)/members/$(request.auth.uid)).data.assignedSiteNumber;
+    }
+
+    function hasSiteAccess(workspaceId, siteNum) {
+      return isSponsorLead(workspaceId) ||
+        (isClinicalStaff(workspaceId) && (memberAssignedSite(workspaceId) == 'ALL' || memberAssignedSite(workspaceId) == siteNum));
+    }
+
+    function trialExistsAfter(workspaceId, trialId) {
+      return isValidId(trialId) &&
+        existsAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/trials/$(trialId));
+    }
+
+    function siteExistsAfter(workspaceId, siteId) {
+      return isValidId(siteId) &&
+        existsAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/sites/$(siteId));
+    }
+
+    function subjectExistsAfter(workspaceId, subjectId) {
+      return isValidId(subjectId) &&
+        existsAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/subjects/$(subjectId));
+    }
+
+    // -------------------------------------------------------------------------
+    // Validation Blueprints (Schema Synchronicity with firebase-blueprint.json)
+    // -------------------------------------------------------------------------
+    function isValidUserPrivateInfo(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'activeWorkspaceId', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'displayName', 'activeWorkspaceId', 'privacyAttestedAt', 'privacyPolicyVersion', 'createdAt', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        data.uid == userId &&
+        isNonEmptyString(data.email, 3, 254) &&
+        isNonEmptyString(data.displayName, 1, 120) &&
+        isValidId(data.activeWorkspaceId) &&
+        (!('privacyAttestedAt' in data) || (data.privacyAttestedAt is string && data.privacyAttestedAt.size() <= 40)) &&
+        (!('privacyPolicyVersion' in data) || (data.privacyPolicyVersion is string && data.privacyPolicyVersion.size() <= 24)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPrivacyPolicy(data, workspaceId, policyId) {
+      return data.keys().hasAll([
+          'id', 'workspaceId', 'idleTimeoutMinutes', 'defaultSafeHarborExport',
+          'requireStrictReAuthForESign', 'dataRetentionYears', 'dpoContact',
+          'hipaaBaaStatus', 'gdprDpiaStatus', 'policyVersion', 'updatedBy',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'workspaceId', 'idleTimeoutMinutes', 'defaultSafeHarborExport',
+          'requireStrictReAuthForESign', 'dataRetentionYears', 'dpoContact',
+          'hipaaBaaStatus', 'gdprDpiaStatus', 'policyVersion', 'updatedBy',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.id == policyId &&
+        isValidId(data.workspaceId) &&
+        data.workspaceId == workspaceId &&
+        data.idleTimeoutMinutes in [5, 15, 30, 60] &&
+        data.defaultSafeHarborExport is bool &&
+        data.requireStrictReAuthForESign is bool &&
+        data.dataRetentionYears in [5, 7, 15, 25] &&
+        data.dpoContact is string &&
+        data.dpoContact.size() <= 160 &&
+        data.hipaaBaaStatus in ['Active', 'Pending Review'] &&
+        data.gdprDpiaStatus in ['Completed', 'Pending Review'] &&
+        isNonEmptyString(data.policyVersion, 1, 24) &&
+        isValidId(data.updatedBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidWorkspace(data, workspaceId) {
+      return data.keys().hasAll(['id', 'name', 'ownerId', 'seeded', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'name', 'ownerId', 'seeded', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.id == workspaceId &&
+        isNonEmptyString(data.name, 2, 120) &&
+        isValidId(data.ownerId) &&
+        data.seeded is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidWorkspaceMember(data, workspaceId, memberId) {
+      return data.keys().hasAll(['uid', 'workspaceId', 'displayName', 'role', 'assignedSiteNumber', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'workspaceId', 'displayName', 'role', 'assignedSiteNumber', 'createdAt', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        data.uid == memberId &&
+        isValidId(data.workspaceId) &&
+        data.workspaceId == workspaceId &&
+        isNonEmptyString(data.displayName, 1, 120) &&
+        data.role in ['sponsor_lead', 'cra_monitor', 'site_coordinator', 'pi'] &&
+        data.assignedSiteNumber is string &&
+        data.assignedSiteNumber.size() <= 32 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidTrial(data, workspaceId, trialId) {
+      return data.keys().hasAll([
+          'id', 'workspaceId', 'protocolCode', 'title', 'therapeuticArea',
+          'phase', 'status', 'targetEnrollment', 'enrolledCount',
+          'sponsorLead', 'startDate', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'workspaceId', 'protocolCode', 'title', 'therapeuticArea',
+          'phase', 'status', 'targetEnrollment', 'enrolledCount',
+          'sponsorLead', 'startDate', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.id == trialId &&
+        isValidId(data.workspaceId) &&
+        data.workspaceId == workspaceId &&
+        isValidCode(data.protocolCode, 2, 40) &&
+        isNonEmptyString(data.title, 3, 200) &&
+        isNonEmptyString(data.therapeuticArea, 2, 80) &&
+        data.phase in ['Phase I', 'Phase II', 'Phase III', 'Phase IV'] &&
+        data.status in ['Planning', 'Recruiting', 'Active', 'On Hold', 'Closed'] &&
+        data.targetEnrollment is int &&
+        data.targetEnrollment >= 1 &&
+        data.targetEnrollment <= 100000 &&
+        data.enrolledCount is int &&
+        data.enrolledCount >= 0 &&
+        data.enrolledCount <= 100000 &&
+        isNonEmptyString(data.sponsorLead, 2, 120) &&
+        isValidDateStr(data.startDate) &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSite(data, workspaceId, siteId) {
+      return data.keys().hasAll([
+          'id', 'workspaceId', 'trialId', 'siteNumber', 'institutionName',
+          'cityCountry', 'principalInvestigator', 'irbStatus', 'status',
+          'targetEnrollment', 'enrolledCount', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'workspaceId', 'trialId', 'siteNumber', 'institutionName',
+          'cityCountry', 'principalInvestigator', 'irbStatus', 'status',
+          'targetEnrollment', 'enrolledCount', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.id == siteId &&
+        isValidId(data.workspaceId) &&
+        data.workspaceId == workspaceId &&
+        isValidId(data.trialId) &&
+        isValidCode(data.siteNumber, 2, 32) &&
+        isNonEmptyString(data.institutionName, 2, 160) &&
+        isNonEmptyString(data.cityCountry, 2, 120) &&
+        isNonEmptyString(data.principalInvestigator, 2, 120) &&
+        data.irbStatus in ['Pending', 'Submitted', 'Approved', 'Expired'] &&
+        data.status in ['Pending IRB', 'Initiated', 'Enrolling', 'Closed'] &&
+        data.targetEnrollment is int &&
+        data.targetEnrollment >= 1 &&
+        data.targetEnrollment <= 50000 &&
+        data.enrolledCount is int &&
+        data.enrolledCount >= 0 &&
+        data.enrolledCount <= 50000 &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSubject(data, workspaceId, subjectId) {
+      return data.keys().hasAll([
+          'id', 'workspaceId', 'trialId', 'siteId', 'siteNumber', 'subjectCode',
+          'screeningDate', 'consentDate', 'randomizationArm', 'status',
+          'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'workspaceId', 'trialId', 'siteId', 'siteNumber', 'subjectCode',
+          'screeningDate', 'consentDate', 'randomizationArm', 'status',
+          'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.id == subjectId &&
+        isValidId(data.workspaceId) &&
+        data.workspaceId == workspaceId &&
+        isValidId(data.trialId) &&
+        isValidId(data.siteId) &&
+        isValidCode(data.siteNumber, 2, 32) &&
+        isValidCode(data.subjectCode, 3, 40) &&
+        isValidDateStr(data.screeningDate) &&
+        isOptionalDateStr(data.consentDate) &&
+        data.randomizationArm in ['Unassigned', 'Treatment A', 'Placebo', 'Open-Label'] &&
+        data.status in ['Screening', 'Screen Failed', 'Enrolled', 'Randomized', 'Completed', 'Withdrawn'] &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidVisit(data, workspaceId, visitId) {
+      return data.keys().hasAll([
+          'id', 'workspaceId', 'trialId', 'subjectId', 'subjectCode',
+          'visitName', 'visitCode', 'scheduledDate', 'actualDate',
+          'windowStatus', 'notes', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'workspaceId', 'trialId', 'subjectId', 'subjectCode',
+          'visitName', 'visitCode', 'scheduledDate', 'actualDate',
+          'windowStatus', 'notes', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.id == visitId &&
+        isValidId(data.workspaceId) &&
+        data.workspaceId == workspaceId &&
+        isValidId(data.trialId) &&
+        isValidId(data.subjectId) &&
+        isValidCode(data.subjectCode, 3, 40) &&
+        isNonEmptyString(data.visitName, 2, 80) &&
+        isValidCode(data.visitCode, 1, 24) &&
+        isValidDateStr(data.scheduledDate) &&
+        isOptionalDateStr(data.actualDate) &&
+        data.windowStatus in ['Scheduled', 'Completed On Time', 'Out of Window', 'Missed'] &&
+        data.notes is string &&
+        data.notes.size() <= 600 &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAdverseEvent(data, workspaceId, eventId) {
+      return data.keys().hasAll([
+          'id', 'workspaceId', 'trialId', 'subjectId', 'subjectCode', 'siteNumber',
+          'term', 'ctcaeGrade', 'seriousness', 'causality', 'onsetDate',
+          'resolutionDate', 'reviewStatus', 'description', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'workspaceId', 'trialId', 'subjectId', 'subjectCode', 'siteNumber',
+          'term', 'ctcaeGrade', 'seriousness', 'causality', 'onsetDate',
+          'resolutionDate', 'reviewStatus', 'description', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.id == eventId &&
+        isValidId(data.workspaceId) &&
+        data.workspaceId == workspaceId &&
+        isValidId(data.trialId) &&
+        isValidId(data.subjectId) &&
+        isValidCode(data.subjectCode, 3, 40) &&
+        isValidCode(data.siteNumber, 2, 32) &&
+        isNonEmptyString(data.term, 2, 160) &&
+        data.ctcaeGrade in ['Grade 1', 'Grade 2', 'Grade 3', 'Grade 4', 'Grade 5'] &&
+        data.seriousness in ['AE', 'SAE'] &&
+        data.causality in ['Unrelated', 'Unlikely', 'Possible', 'Probable', 'Definite'] &&
+        isValidDateStr(data.onsetDate) &&
+        isOptionalDateStr(data.resolutionDate) &&
+        data.reviewStatus in ['Open', 'Under Review', 'Reported to IRB', 'Resolved'] &&
+        data.description is string &&
+        data.description.size() <= 800 &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidDeviation(data, workspaceId, deviationId) {
+      return data.keys().hasAll([
+          'id', 'workspaceId', 'trialId', 'siteNumber', 'subjectCode',
+          'category', 'severity', 'detectedDate', 'status', 'capaNotes',
+          'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'workspaceId', 'trialId', 'siteNumber', 'subjectCode',
+          'category', 'severity', 'detectedDate', 'status', 'capaNotes',
+          'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.id == deviationId &&
+        isValidId(data.workspaceId) &&
+        data.workspaceId == workspaceId &&
+        isValidId(data.trialId) &&
+        isValidCode(data.siteNumber, 2, 32) &&
+        isValidCode(data.subjectCode, 2, 40) &&
+        data.category in ['Informed Consent', 'Visit Window', 'Dosing', 'Inclusion/Exclusion', 'Lab Assessment'] &&
+        data.severity in ['Minor', 'Major', 'Critical'] &&
+        isValidDateStr(data.detectedDate) &&
+        data.status in ['Open', 'CAPA Active', 'Closed'] &&
+        isNonEmptyString(data.capaNotes, 2, 800) &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidRegulatoryDoc(data, workspaceId, docId) {
+      return data.keys().hasAll([
+          'id', 'workspaceId', 'trialId', 'siteNumber', 'category', 'title',
+          'version', 'expirationDate', 'status', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'workspaceId', 'trialId', 'siteNumber', 'category', 'title',
+          'version', 'expirationDate', 'status', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.id == docId &&
+        isValidId(data.workspaceId) &&
+        data.workspaceId == workspaceId &&
+        isValidId(data.trialId) &&
+        isValidCode(data.siteNumber, 2, 32) &&
+        data.category in ['IRB Approval', 'Form FDA 1572', 'Investigator Brochure', 'Informed Consent', 'Delegation Log', 'Lab Certification'] &&
+        isNonEmptyString(data.title, 2, 180) &&
+        isNonEmptyString(data.version, 1, 32) &&
+        isOptionalDateStr(data.expirationDate) &&
+        data.status in ['Draft', 'Submitted', 'Approved', 'Expiring'] &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMonitoringReport(data, workspaceId, reportId) {
+      return data.keys().hasAll([
+          'id', 'workspaceId', 'trialId', 'siteNumber', 'visitType', 'craName',
+          'visitDate', 'openFindings', 'status', 'summary', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'workspaceId', 'trialId', 'siteNumber', 'visitType', 'craName',
+          'visitDate', 'openFindings', 'status', 'summary', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.id == reportId &&
+        isValidId(data.workspaceId) &&
+        data.workspaceId == workspaceId &&
+        isValidId(data.trialId) &&
+        isValidCode(data.siteNumber, 2, 32) &&
+        data.visitType in ['SQV', 'SIV', 'IMV', 'COV'] &&
+        isNonEmptyString(data.craName, 2, 120) &&
+        isValidDateStr(data.visitDate) &&
+        data.openFindings is int &&
+        data.openFindings >= 0 &&
+        data.openFindings <= 500 &&
+        data.status in ['Scheduled', 'Draft', 'Submitted', 'Signed Off'] &&
+        isNonEmptyString(data.summary, 2, 1000) &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSiteAudit(data, workspaceId, auditId) {
+      return data.keys().hasAll([
+          'id', 'workspaceId', 'trialId', 'siteId', 'siteNumber',
+          'auditType', 'leadAuditor', 'auditDate', 'findingsCount',
+          'capaSummary', 'status', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'workspaceId', 'trialId', 'siteId', 'siteNumber',
+          'auditType', 'leadAuditor', 'auditDate', 'findingsCount',
+          'capaSummary', 'status', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.id == auditId &&
+        isValidId(data.workspaceId) &&
+        data.workspaceId == workspaceId &&
+        isValidId(data.trialId) &&
+        isValidId(data.siteId) &&
+        isValidCode(data.siteNumber, 2, 32) &&
+        data.auditType in ['Routine QA', 'For-Cause', 'Pre-Inspection', 'Pharmacy & IP', 'eTMF Readiness'] &&
+        isNonEmptyString(data.leadAuditor, 2, 120) &&
+        isValidDateStr(data.auditDate) &&
+        data.findingsCount is int &&
+        data.findingsCount >= 0 &&
+        data.findingsCount <= 500 &&
+        data.capaSummary is string &&
+        data.capaSummary.size() <= 1000 &&
+        data.status in ['Scheduled', 'In Progress', 'Findings Open', 'CAPA Review', 'Closed'] &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidStudyTask(data, workspaceId, taskId) {
+      return data.keys().hasAll([
+          'id', 'workspaceId', 'trialId', 'siteNumber', 'title',
+          'category', 'assigneeName', 'dueDate', 'priority',
+          'status', 'notes', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'workspaceId', 'trialId', 'siteNumber', 'title',
+          'category', 'assigneeName', 'dueDate', 'priority',
+          'status', 'notes', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.id == taskId &&
+        isValidId(data.workspaceId) &&
+        data.workspaceId == workspaceId &&
+        isValidId(data.trialId) &&
+        isValidCode(data.siteNumber, 2, 32) &&
+        isNonEmptyString(data.title, 2, 180) &&
+        data.category in ['Visit Prep', 'Regulatory', 'Data Query', 'Monitoring', 'Finance', 'General'] &&
+        isNonEmptyString(data.assigneeName, 2, 120) &&
+        isValidDateStr(data.dueDate) &&
+        data.priority in ['Low', 'Medium', 'High', 'Urgent'] &&
+        data.status in ['Open', 'In Progress', 'Completed'] &&
+        data.notes is string &&
+        data.notes.size() <= 600 &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidStudyBudget(data, workspaceId, budgetId) {
+      return data.keys().hasAll([
+          'id', 'workspaceId', 'trialId', 'siteId', 'siteNumber',
+          'milestoneName', 'category', 'allocatedAmount', 'invoicedAmount',
+          'paidAmount', 'dueDate', 'status', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'workspaceId', 'trialId', 'siteId', 'siteNumber',
+          'milestoneName', 'category', 'allocatedAmount', 'invoicedAmount',
+          'paidAmount', 'dueDate', 'status', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.id == budgetId &&
+        isValidId(data.workspaceId) &&
+        data.workspaceId == workspaceId &&
+        isValidId(data.trialId) &&
+        isValidId(data.siteId) &&
+        isValidCode(data.siteNumber, 2, 32) &&
+        isNonEmptyString(data.milestoneName, 2, 160) &&
+        data.category in ['Site Startup', 'Per-Patient Visit', 'IRB Fee', 'Pass-Through', 'Closeout'] &&
+        data.allocatedAmount is number &&
+        data.allocatedAmount >= 0 &&
+        data.allocatedAmount <= 10000000 &&
+        data.invoicedAmount is number &&
+        data.invoicedAmount >= 0 &&
+        data.invoicedAmount <= 10000000 &&
+        data.paidAmount is number &&
+        data.paidAmount >= 0 &&
+        data.paidAmount <= 10000000 &&
+        isValidDateStr(data.dueDate) &&
+        data.status in ['Draft', 'Submitted', 'Approved', 'Paid'] &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidParticipantStipend(data, workspaceId, stipendId) {
+      return data.keys().hasAll([
+          'id', 'workspaceId', 'trialId', 'subjectId', 'subjectCode',
+          'siteNumber', 'visitCode', 'amount', 'method',
+          'scheduledDate', 'disbursedDate', 'status', 'notes',
+          'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'workspaceId', 'trialId', 'subjectId', 'subjectCode',
+          'siteNumber', 'visitCode', 'amount', 'method',
+          'scheduledDate', 'disbursedDate', 'status', 'notes',
+          'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.id == stipendId &&
+        isValidId(data.workspaceId) &&
+        data.workspaceId == workspaceId &&
+        isValidId(data.trialId) &&
+        isValidId(data.subjectId) &&
+        isValidCode(data.subjectCode, 3, 40) &&
+        isValidCode(data.siteNumber, 2, 32) &&
+        isValidCode(data.visitCode, 1, 24) &&
+        data.amount is number &&
+        data.amount >= 0 &&
+        data.amount <= 50000 &&
+        data.method in ['Virtual Prepaid Card', 'Direct Stipend', 'Travel Reimbursement'] &&
+        isValidDateStr(data.scheduledDate) &&
+        isOptionalDateStr(data.disbursedDate) &&
+        data.status in ['Pending', 'Approved', 'Disbursed', 'Voided'] &&
+        data.notes is string &&
+        data.notes.size() <= 600 &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidESourceRecord(data, workspaceId, recordId) {
+      return data.keys().hasAll([
+          'id', 'workspaceId', 'trialId', 'subjectId', 'subjectCode',
+          'siteNumber', 'visitCode', 'templateType', 'recordedDate',
+          'summaryData', 'enteredBy', 'signedBy', 'status',
+          'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'workspaceId', 'trialId', 'subjectId', 'subjectCode',
+          'siteNumber', 'visitCode', 'templateType', 'recordedDate',
+          'summaryData', 'enteredBy', 'signedBy', 'status',
+          'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.id == recordId &&
+        isValidId(data.workspaceId) &&
+        data.workspaceId == workspaceId &&
+        isValidId(data.trialId) &&
+        isValidId(data.subjectId) &&
+        isValidCode(data.subjectCode, 3, 40) &&
+        isValidCode(data.siteNumber, 2, 32) &&
+        isValidCode(data.visitCode, 1, 24) &&
+        data.templateType in ['Vitals & Physical', 'Eligibility Check', 'Lab & Biomarkers', 'Concomitant Meds'] &&
+        isValidDateStr(data.recordedDate) &&
+        isNonEmptyString(data.summaryData, 2, 1200) &&
+        isNonEmptyString(data.enteredBy, 2, 120) &&
+        data.signedBy is string &&
+        data.signedBy.size() <= 120 &&
+        data.status in ['Draft', 'In Review', 'Signed'] &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidEConsentRecord(data, workspaceId, consentId) {
+      return data.keys().hasAll([
+          'id', 'workspaceId', 'trialId', 'subjectId', 'subjectCode',
+          'siteNumber', 'icfVersion', 'consentType', 'signedDate',
+          'participantMethod', 'status', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'workspaceId', 'trialId', 'subjectId', 'subjectCode',
+          'siteNumber', 'icfVersion', 'consentType', 'signedDate',
+          'participantMethod', 'status', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.id == consentId &&
+        isValidId(data.workspaceId) &&
+        data.workspaceId == workspaceId &&
+        isValidId(data.trialId) &&
+        isValidId(data.subjectId) &&
+        isValidCode(data.subjectCode, 3, 40) &&
+        isValidCode(data.siteNumber, 2, 32) &&
+        isNonEmptyString(data.icfVersion, 1, 32) &&
+        data.consentType in ['Initial ICF', 'Protocol Amendment', 'Sub-Study ICF'] &&
+        isOptionalDateStr(data.signedDate) &&
+        data.participantMethod in ['Remote eConsent', 'On-Site Tablet'] &&
+        data.status in ['Pending', 'Signed', 'Re-Consent Required'] &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidVolunteerCandidate(data, workspaceId, volunteerId) {
+      return data.keys().hasAll([
+          'id', 'workspaceId', 'trialId', 'targetSiteId', 'siteNumber',
+          'candidateCode', 'initials', 'interestArea', 'preScreenDate',
+          'disposition', 'screeningNotes', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'workspaceId', 'trialId', 'targetSiteId', 'siteNumber',
+          'candidateCode', 'initials', 'interestArea', 'preScreenDate',
+          'disposition', 'screeningNotes', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.id == volunteerId &&
+        isValidId(data.workspaceId) &&
+        data.workspaceId == workspaceId &&
+        isValidId(data.trialId) &&
+        isValidId(data.targetSiteId) &&
+        isValidCode(data.siteNumber, 2, 32) &&
+        isValidCode(data.candidateCode, 3, 40) &&
+        isNonEmptyString(data.initials, 1, 12) &&
+        isNonEmptyString(data.interestArea, 2, 80) &&
+        isValidDateStr(data.preScreenDate) &&
+        data.disposition in ['New Lead', 'Pre-Qualified', 'Screen Scheduled', 'Ineligible', 'Converted'] &&
+        data.screeningNotes is string &&
+        data.screeningNotes.size() <= 600 &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidVisitReminder(data, workspaceId, reminderId) {
+      return data.keys().hasAll([
+          'id', 'workspaceId', 'trialId', 'subjectId', 'subjectCode',
+          'visitCode', 'channel', 'scheduledFor', 'messagePreview',
+          'status', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'workspaceId', 'trialId', 'subjectId', 'subjectCode',
+          'visitCode', 'channel', 'scheduledFor', 'messagePreview',
+          'status', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.id == reminderId &&
+        isValidId(data.workspaceId) &&
+        data.workspaceId == workspaceId &&
+        isValidId(data.trialId) &&
+        isValidId(data.subjectId) &&
+        isValidCode(data.subjectCode, 3, 40) &&
+        isValidCode(data.visitCode, 1, 24) &&
+        data.channel in ['SMS', 'Email', 'SMS + Email'] &&
+        isValidDateStr(data.scheduledFor) &&
+        isNonEmptyString(data.messagePreview, 2, 400) &&
+        data.status in ['Scheduled', 'Sent', 'Confirmed', 'Reschedule Requested', 'Cancelled'] &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidDelegationEntry(data, workspaceId, entryId) {
+      return data.keys().hasAll([
+          'id', 'workspaceId', 'trialId', 'siteNumber', 'staffName',
+          'staffRole', 'delegatedDuties', 'startDate', 'endDate',
+          'piApprovedBy', 'status', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'workspaceId', 'trialId', 'siteNumber', 'staffName',
+          'staffRole', 'delegatedDuties', 'startDate', 'endDate',
+          'piApprovedBy', 'status', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.id == entryId &&
+        isValidId(data.workspaceId) &&
+        data.workspaceId == workspaceId &&
+        isValidId(data.trialId) &&
+        isValidCode(data.siteNumber, 2, 32) &&
+        isNonEmptyString(data.staffName, 2, 120) &&
+        isNonEmptyString(data.staffRole, 2, 80) &&
+        isNonEmptyString(data.delegatedDuties, 2, 400) &&
+        isValidDateStr(data.startDate) &&
+        isOptionalDateStr(data.endDate) &&
+        data.piApprovedBy is string &&
+        data.piApprovedBy.size() <= 120 &&
+        data.status in ['Pending Sign-Off', 'Active', 'Revoked'] &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAuditLogEntry(data, workspaceId, logId) {
+      return data.keys().hasAll([
+          'id', 'workspaceId', 'module', 'action', 'entityType',
+          'entityId', 'summary', 'actorUid', 'actorName', 'actorRole', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'workspaceId', 'module', 'action', 'entityType',
+          'entityId', 'summary', 'signatureMeaning', 'reasonForChange',
+          'actorUid', 'actorName', 'actorRole', 'createdAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.id == logId &&
+        isValidId(data.workspaceId) &&
+        data.workspaceId == workspaceId &&
+        isNonEmptyString(data.module, 2, 60) &&
+        data.action in ['CREATE', 'UPDATE', 'SIGN_OFF', 'APPROVE', 'DISBURSE', 'CLOSE', 'CONVERT', 'EXPORT', 'REDACT', 'ATTEST', 'LOCK'] &&
+        isNonEmptyString(data.entityType, 2, 60) &&
+        isValidId(data.entityId) &&
+        isNonEmptyString(data.summary, 2, 400) &&
+        (!('signatureMeaning' in data) || (data.signatureMeaning is string && data.signatureMeaning.size() <= 120)) &&
+        (!('reasonForChange' in data) || (data.reasonForChange is string && data.reasonForChange.size() <= 400)) &&
+        isValidId(data.actorUid) &&
+        isNonEmptyString(data.actorName, 1, 120) &&
+        data.actorRole in ['sponsor_lead', 'cra_monitor', 'site_coordinator', 'pi'] &&
+        data.createdAt is timestamp;
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection Rules
+    // -------------------------------------------------------------------------
+
+    // 1. User Private PII Isolation
+    match /users/{userId}/private/{docId} {
+      allow get: if isVerifiedUser() && isValidId(userId) && isValidId(docId) && request.auth.uid == userId;
+      allow list: if isVerifiedUser() && resource.data.uid == request.auth.uid && request.auth.uid == userId;
+      allow create: if isVerifiedUser() &&
+        isValidId(userId) &&
+        isValidId(docId) &&
+        request.auth.uid == userId &&
+        isValidUserPrivateInfo(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser() &&
+        isValidId(userId) &&
+        isValidId(docId) &&
+        request.auth.uid == userId &&
+        isValidUserPrivateInfo(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['email', 'displayName', 'activeWorkspaceId', 'privacyAttestedAt', 'privacyPolicyVersion', 'updatedAt']);
+      allow delete: if isVerifiedUser() && isValidId(userId) && isValidId(docId) && request.auth.uid == userId;
+    }
+
+    // 2. Workspaces
+    match /workspaces/{workspaceId} {
+      allow get: if isVerifiedUser() &&
+        isValidId(workspaceId) &&
+        (existing().ownerId == request.auth.uid || isWorkspaceMember(workspaceId));
+      allow list: if isVerifiedUser() && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerifiedUser() &&
+        isValidId(workspaceId) &&
+        isValidWorkspace(incoming(), workspaceId) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser() &&
+        isValidId(workspaceId) &&
+        isValidWorkspace(incoming(), workspaceId) &&
+        existing().ownerId == request.auth.uid &&
+        incoming().id == existing().id &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'updatedAt']) ||
+          (
+            existing().seeded == false &&
+            incoming().seeded == true &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['seeded', 'updatedAt'])
+          )
+        );
+      allow delete: if isVerifiedUser() && isValidId(workspaceId) && existing().ownerId == request.auth.uid;
+
+      // 2a. Workspace Members (RBAC)
+      match /members/{memberId} {
+        allow get: if isVerifiedUser() &&
+          isValidId(workspaceId) &&
+          isValidId(memberId) &&
+          (memberId == request.auth.uid || isClinicalStaff(workspaceId));
+        allow list: if isVerifiedUser() &&
+          resource.data.workspaceId == workspaceId &&
+          isClinicalStaff(workspaceId);
+        allow create: if isVerifiedUser() &&
+          isValidId(workspaceId) &&
+          isValidId(memberId) &&
+          isValidWorkspaceMember(incoming(), workspaceId, memberId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          (
+            (memberId == request.auth.uid && isWorkspaceOwner(workspaceId) && incoming().role == 'sponsor_lead') ||
+            isSponsorLead(workspaceId)
+          );
+        allow update: if isVerifiedUser() &&
+          isValidId(workspaceId) &&
+          isValidId(memberId) &&
+          isValidWorkspaceMember(incoming(), workspaceId, memberId) &&
+          incoming().uid == existing().uid &&
+          incoming().workspaceId == existing().workspaceId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          isSponsorLead(workspaceId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'assignedSiteNumber', 'updatedAt']);
+        allow delete: if isVerifiedUser() &&
+          isValidId(workspaceId) &&
+          isValidId(memberId) &&
+          isSponsorLead(workspaceId) &&
+          memberId != request.auth.uid;
+      }
+
+      // 2b. Clinical Trials
+      match /trials/{trialId} {
+        allow get: if isVerifiedUser() && isValidId(workspaceId) && isValidId(trialId) && isClinicalStaff(workspaceId);
+        allow list: if isVerifiedUser() && resource.data.workspaceId == workspaceId && isClinicalStaff(workspaceId);
+        allow create: if isVerifiedUser() &&
+          isValidId(workspaceId) &&
+          isValidId(trialId) &&
+          isValidTrial(incoming(), workspaceId, trialId) &&
+          incoming().createdBy == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          isClinicalStaff(workspaceId);
+        allow update: if isVerifiedUser() &&
+          isValidId(workspaceId) &&
+          isValidId(trialId) &&
+          isValidTrial(incoming(), workspaceId, trialId) &&
+          incoming().id == existing().id &&
+          incoming().workspaceId == existing().workspaceId &&
+          incoming().createdBy == existing().createdBy &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          isClinicalStaff(workspaceId) &&
+          (existing().status != 'Closed' || isSponsorLead(workspaceId)) &&
+          (
+            (isSponsorLead(workspaceId) && incoming().diff(existing()).affectedKeys().hasOnly(['protocolCode', 'title', 'therapeuticArea', 'phase', 'status', 'targetEnrollment', 'enrolledCount', 'sponsorLead', 'startDate', 'updatedAt'])) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'enrolledCount', 'updatedAt'])
+          );
+        allow delete: if isVerifiedUser() && isValidId(workspaceId) && isValidId(trialId) && isSponsorLead(workspaceId);
+      }
+
+      // 2c. Investigative Sites
+      match /sites/{siteId} {
+        allow get: if isVerifiedUser() && isValidId(workspaceId) && isValidId(siteId) && hasSiteAccess(workspaceId, existing().siteNumber);
+        allow list: if isVerifiedUser() && resource.data.workspaceId == workspaceId && hasSiteAccess(workspaceId, resource.data.siteNumber);
+        allow create: if isVerifiedUser() &&
+          isValidId(workspaceId) &&
+          isValidId(siteId) &&
+          isValidSite(incoming(), workspaceId, siteId) &&
+          incoming().createdBy == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          hasSiteAccess(workspaceId, incoming().siteNumber) &&
+          trialExistsAfter(workspaceId, incoming().trialId);
+        allow update: if isVerifiedUser() &&
+          isValidId(workspaceId) &&
+          isValidId(siteId) &&
+          isValidSite(incoming(), workspaceId, siteId) &&
+          incoming().id == existing().id &&
+          incoming().workspaceId == existing().workspaceId &&
+          incoming().trialId == existing().trialId &&
+          incoming().createdBy == existing().createdBy &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          hasSiteAccess(workspaceId, existing().siteNumber) &&
+          hasSiteAccess(workspaceId, incoming().siteNumber) &&
+          (existing().status != 'Closed' || isSponsorLead(workspaceId)) &&
+          (
+            (isSponsorLead(workspaceId) && incoming().diff(existing()).affectedKeys().hasOnly(['siteNumber', 'institutionName', 'cityCountry', 'principalInvestigator', 'irbStatus', 'status', 'targetEnrollment', 'enrolledCount', 'updatedAt'])) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['irbStatus', 'status', 'enrolledCount', 'updatedAt'])
+          );
+        allow delete: if isVerifiedUser() && isValidId(workspaceId) && isValidId(siteId) && isSponsorLead(workspaceId);
+      }
+
+      // 2d. Subjects
+      match /subjects/{subjectId} {
+        allow get: if isVerifiedUser() && isValidId(workspaceId) && isValidId(subjectId) && hasSiteAccess(workspaceId, existing().siteNumber);
+        allow list: if isVerifiedUser() && resource.data.workspaceId == workspaceId && hasSiteAccess(workspaceId, resource.data.siteNumber);
+        allow create: if isVerifiedUser() &&
+          isValidId(workspaceId) &&
+          isValidId(subjectId) &&
+          isValidSubject(incoming(), workspaceId, subjectId) &&
+          incoming().createdBy == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          hasSiteAccess(workspaceId, incoming().siteNumber) &&
+          trialExistsAfter(workspaceId, incoming().trialId) &&
+          siteExistsAfter(workspaceId, incoming().siteId);
+        allow update: if isVerifiedUser() &&
+          isValidId(workspaceId) &&
+          isValidId(subjectId) &&
+          isValidSubject(incoming(), workspaceId, subjectId) &&
+          incoming().id == existing().id &&
+          incoming().workspaceId == existing().workspaceId &&
+          incoming().trialId == existing().trialId &&
+          incoming().siteId == existing().siteId &&
+          incoming().createdBy == existing().createdBy &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          hasSiteAccess(workspaceId, existing().siteNumber) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['consentDate', 'randomizationArm', 'status', 'updatedAt']);
+        allow delete: if isVerifiedUser() && isValidId(workspaceId) && isValidId(subjectId) && isSponsorLead(workspaceId);
+      }
+
+      // 2e. Subject Visits
+      match /visits/{visitId} {
+        allow get: if isVerifiedUser() && isValidId(workspaceId) && isValidId(visitId) &&
+          hasSiteAccess(workspaceId, get(/databases/$(database)/documents/workspaces/$(workspaceId)/subjects/$(existing().subjectId)).data.siteNumber);
+        allow list: if isVerifiedUser() && resource.data.workspaceId == workspaceId && isClinicalStaff(workspaceId);
+        allow create: if isVerifiedUser() &&
+          isValidId(workspaceId) &&
+          isValidId(visitId) &&
+          isValidVisit(incoming(), workspaceId, visitId) &&
+          incoming().createdBy == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          isClinicalStaff(workspaceId) &&
+          trialExistsAfter(workspaceId, incoming().trialId) &&
+          subjectExistsAfter(workspaceId, incoming().subjectId) &&
+          hasSiteAccess(workspaceId, getAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/subjects/$(incoming().subjectId)).data.siteNumber);
+        allow update: if isVerifiedUser() &&
+          isValidId(workspaceId) &&
+          isValidId(visitId) &&
+          isValidVisit(incoming(), workspaceId, visitId) &&
+          incoming().id == existing().id &&
+          incoming().workspaceId == existing().workspaceId &&
+          incoming().trialId == existing().trialId &&
+          incoming().subjectId == existing().subjectId &&
+          incoming().createdBy == existing().createdBy &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          hasSiteAccess(workspaceId, get(/databases/$(database)/documents/workspaces/$(workspaceId)/subjects/$(existing().subjectId)).data.siteNumber) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['scheduledDate', 'actualDate', 'windowStatus', 'notes', 'updatedAt']);
+        allow delete: if isVerifiedUser() && isValidId(workspaceId) && isValidId(visitId) && isSponsorLead(workspaceId);
+      }
+
+      // 2f. Adverse Events (AE/SAE)
+      match /adverseEvents/{eventId} {
+        allow get: if isVerifiedUser() && isValidId(workspaceId) && isValidId(eventId) && hasSiteAccess(workspaceId, existing().siteNumber);
+        allow list: if isVerifiedUser() && resource.data.workspaceId == workspaceId && hasSiteAccess(workspaceId, resource.data.siteNumber);
+        allow create: if isVerifiedUser() &&
+          isValidId(workspaceId) &&
+          isValidId(eventId) &&
+          isValidAdverseEvent(incoming(), workspaceId, eventId) &&
+          incoming().createdBy == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          hasSiteAccess(workspaceId, incoming().siteNumber) &&
+          trialExistsAfter(workspaceId, incoming().trialId) &&
+          subjectExistsAfter(workspaceId, incoming().subjectId);
+        allow update: if isVerifiedUser() &&
+          isValidId(workspaceId) &&
+          isValidId(eventId) &&
+          isValidAdverseEvent(incoming(), workspaceId, eventId) &&
+          incoming().id == existing().id &&
+          incoming().workspaceId == existing().workspaceId &&
+          incoming().trialId == existing().trialId &&
+          incoming().subjectId == existing().subjectId &&
+          incoming().createdBy == existing().createdBy &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          hasSiteAccess(workspaceId, existing().siteNumber) &&
+          (existing().reviewStatus != 'Resolved' || isSponsorLead(workspaceId)) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['ctcaeGrade', 'seriousness', 'causality', 'resolutionDate', 'reviewStatus', 'description', 'updatedAt']);
+        allow delete: if isVerifiedUser() && isValidId(workspaceId) && isValidId(eventId) && isSponsorLead(workspaceId);
+      }
+
+      // 2g. Protocol Deviations
+      match /deviations/{deviationId} {
+        allow get: if isVerifiedUser() && isValidId(workspaceId) && isValidId(deviationId) && hasSiteAccess(workspaceId, existing().siteNumber);
+        allow list: if isVerifiedUser() && resource.data.workspaceId == workspaceId && hasSiteAccess(workspaceId, resource.data.siteNumber);
+        allow create: if isVerifiedUser() &&
+          isValidId(workspaceId) &&
+          isValidId(deviationId) &&
+          isValidDeviation(incoming(), workspaceId, deviationId) &&
+          incoming().createdBy == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          hasSiteAccess(workspaceId, incoming().siteNumber) &&
+          trialExistsAfter(workspaceId, incoming().trialId);
+        allow update: if isVerifiedUser() &&
+          isValidId(workspaceId) &&
+          isValidId(deviationId) &&
+          isValidDeviation(incoming(), workspaceId, deviationId) &&
+          incoming().id == existing().id &&
+          incoming().workspaceId == existing().workspaceId &&
+          incoming().trialId == existing().trialId &&
+          incoming().createdBy == existing().createdBy &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          hasSiteAccess(workspaceId, existing().siteNumber) &&
+          (existing().status != 'Closed' || isSponsorLead(workspaceId)) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['severity', 'status', 'capaNotes', 'updatedAt']);
+        allow delete: if isVerifiedUser() && isValidId(workspaceId) && isValidId(deviationId) && isSponsorLead(workspaceId);
+      }
+
+      // 2h. Regulatory Documents (eTMF)
+      match /regulatoryDocs/{docId} {
+        allow get: if isVerifiedUser() && isValidId(workspaceId) && isValidId(docId) && hasSiteAccess(workspaceId, existing().siteNumber);
+        allow list: if isVerifiedUser() && resource.data.workspaceId == workspaceId && hasSiteAccess(workspaceId, resource.data.siteNumber);
+        allow create: if isVerifiedUser() &&
+          isValidId(workspaceId) &&
+          isValidId(docId) &&
+          isValidRegulatoryDoc(incoming(), workspaceId, docId) &&
+          incoming().createdBy == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          hasSiteAccess(workspaceId, incoming().siteNumber) &&
+          trialExistsAfter(workspaceId, incoming().trialId);
+        allow update: if isVerifiedUser() &&
+          isValidId(workspaceId) &&
+          isValidId(docId) &&
+          isValidRegulatoryDoc(incoming(), workspaceId, docId) &&
+          incoming().id == existing().id &&
+          incoming().workspaceId == existing().workspaceId &&
+          incoming().trialId == existing().trialId &&
+          incoming().createdBy == existing().createdBy &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          hasSiteAccess(workspaceId, existing().siteNumber) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'version', 'expirationDate', 'status', 'updatedAt']);
+        allow delete: if isVerifiedUser() && isValidId(workspaceId) && isValidId(docId) && isSponsorLead(workspaceId);
+      }
+
+      // 2i. Monitoring Visit Reports
+      match /monitoringReports/{reportId} {
+        allow get: if isVerifiedUser() && isValidId(workspaceId) && isValidId(reportId) && hasSiteAccess(workspaceId, existing().siteNumber);
+        allow list: if isVerifiedUser() && resource.data.workspaceId == workspaceId && hasSiteAccess(workspaceId, resource.data.siteNumber);
+        allow create: if isVerifiedUser() &&
+          isValidId(workspaceId) &&
+          isValidId(reportId) &&
+          isValidMonitoringReport(incoming(), workspaceId, reportId) &&
+          incoming().createdBy == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          hasSiteAccess(workspaceId, incoming().siteNumber) &&
+          trialExistsAfter(workspaceId, incoming().trialId);
+        allow update: if isVerifiedUser() &&
+          isValidId(workspaceId) &&
+          isValidId(reportId) &&
+          isValidMonitoringReport(incoming(), workspaceId, reportId) &&
+          incoming().id == existing().id &&
+          incoming().workspaceId == existing().workspaceId &&
+          incoming().trialId == existing().trialId &&
+          incoming().createdBy == existing().createdBy &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          hasSiteAccess(workspaceId, existing().siteNumber) &&
+          (existing().status != 'Signed Off' || isSponsorLead(workspaceId)) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['openFindings', 'status', 'summary', 'updatedAt']);
+        allow delete: if isVerifiedUser() && isValidId(workspaceId) && isValidId(reportId) && isSponsorLead(workspaceId);
+      }
+
+      // 2j. Internal Site Audits
+      match /siteAudits/{auditId} {
+        allow get: if isVerifiedUser() && isValidId(workspaceId) && isValidId(auditId) && hasSiteAccess(workspaceId, existing().siteNumber);
+        allow list: if isVerifiedUser() && resource.data.workspaceId == workspaceId && hasSiteAccess(workspaceId, resource.data.siteNumber);
+        allow create: if isVerifiedUser() &&
+          isValidId(workspaceId) &&
+          isValidId(auditId) &&
+          isValidSiteAudit(incoming(), workspaceId, auditId) &&
+          incoming().createdBy == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          (incoming().status != 'Closed' || isSponsorLead(workspaceId)) &&
+          hasSiteAccess(workspaceId, incoming().siteNumber) &&
+          trialExistsAfter(workspaceId, incoming().trialId) &&
+          siteExistsAfter(workspaceId, incoming().siteId);
+        allow update: if isVerifiedUser() &&
+          isValidId(workspaceId) &&
+          isValidId(auditId) &&
+          isValidSiteAudit(incoming(), workspaceId, auditId) &&
+          incoming().id == existing().id &&
+          incoming().workspaceId == existing().workspaceId &&
+          incoming().trialId == existing().trialId &&
+          incoming().siteId == existing().siteId &&
+          incoming().siteNumber == existing().siteNumber &&
+          incoming().createdBy == existing().createdBy &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          hasSiteAccess(workspaceId, existing().siteNumber) &&
+          (existing().status != 'Closed' || isSponsorLead(workspaceId)) &&
+          (incoming().status != 'Closed' || isSponsorLead(workspaceId)) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['auditType', 'leadAuditor', 'auditDate', 'findingsCount', 'capaSummary', 'status', 'updatedAt']);
+        allow delete: if isVerifiedUser() && isValidId(workspaceId) && isValidId(auditId) && isSponsorLead(workspaceId);
+      }
+
+      // 2k. Operational Study Tasks
+      match /studyTasks/{taskId} {
+        allow get: if isVerifiedUser() && isValidId(workspaceId) && isValidId(taskId) && hasSiteAccess(workspaceId, existing().siteNumber);
+        allow list: if isVerifiedUser() && resource.data.workspaceId == workspaceId && hasSiteAccess(workspaceId, resource.data.siteNumber);
+        allow create: if isVerifiedUser() &&
+          isValidId(workspaceId) &&
+          isValidId(taskId) &&
+          isValidStudyTask(incoming(), workspaceId, taskId) &&
+          incoming().createdBy == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          hasSiteAccess(workspaceId, incoming().siteNumber) &&
+          trialExistsAfter(workspaceId, incoming().trialId);
+        allow update: if isVerifiedUser() &&
+          isValidId(workspaceId) &&
+          isValidId(taskId) &&
+          isValidStudyTask(incoming(), workspaceId, taskId) &&
+          incoming().id == existing().id &&
+          incoming().workspaceId == existing().workspaceId &&
+          incoming().trialId == existing().trialId &&
+          incoming().siteNumber == existing().siteNumber &&
+          incoming().createdBy == existing().createdBy &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          hasSiteAccess(workspaceId, existing().siteNumber) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'category', 'assigneeName', 'dueDate', 'priority', 'status', 'notes', 'updatedAt']);
+        allow delete: if isVerifiedUser() && isValidId(workspaceId) && isValidId(taskId) && isSponsorLead(workspaceId);
+      }
+
+      // 2l. Site Study Budgets & Milestone Invoices
+      match /studyBudgets/{budgetId} {
+        allow get: if isVerifiedUser() && isValidId(workspaceId) && isValidId(budgetId) && hasSiteAccess(workspaceId, existing().siteNumber);
+        allow list: if isVerifiedUser() && resource.data.workspaceId == workspaceId && hasSiteAccess(workspaceId, resource.data.siteNumber);
+        allow create: if isVerifiedUser() &&
+          isValidId(workspaceId) &&
+          isValidId(budgetId) &&
+          isValidStudyBudget(incoming(), workspaceId, budgetId) &&
+          incoming().createdBy == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          (incoming().status != 'Paid' || isSponsorLead(workspaceId)) &&
+          hasSiteAccess(workspaceId, incoming().siteNumber) &&
+          trialExistsAfter(workspaceId, incoming().trialId) &&
+          siteExistsAfter(workspaceId, incoming().siteId);
+        allow update: if isVerifiedUser() &&
+          isValidId(workspaceId) &&
+          isValidId(budgetId) &&
+          isValidStudyBudget(incoming(), workspaceId, budgetId) &&
+          incoming().id == existing().id &&
+          incoming().workspaceId == existing().workspaceId &&
+          incoming().trialId == existing().trialId &&
+          incoming().siteId == existing().siteId &&
+          incoming().siteNumber == existing().siteNumber &&
+          incoming().createdBy == existing().createdBy &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          hasSiteAccess(workspaceId, existing().siteNumber) &&
+          (existing().status != 'Paid' || isSponsorLead(workspaceId)) &&
+          (incoming().status != 'Paid' || isSponsorLead(workspaceId)) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['milestoneName', 'category', 'allocatedAmount', 'invoicedAmount', 'paidAmount', 'dueDate', 'status', 'updatedAt']);
+        allow delete: if isVerifiedUser() && isValidId(workspaceId) && isValidId(budgetId) && isSponsorLead(workspaceId);
+      }
+
+      // 2m. Participant Stipends (ePay)
+      match /participantStipends/{stipendId} {
+        allow get: if isVerifiedUser() && isValidId(workspaceId) && isValidId(stipendId) && hasSiteAccess(workspaceId, existing().siteNumber);
+        allow list: if isVerifiedUser() && resource.data.workspaceId == workspaceId && hasSiteAccess(workspaceId, resource.data.siteNumber);
+        allow create: if isVerifiedUser() &&
+          isValidId(workspaceId) &&
+          isValidId(stipendId) &&
+          isValidParticipantStipend(incoming(), workspaceId, stipendId) &&
+          incoming().createdBy == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          (!(incoming().status in ['Disbursed', 'Voided']) || isSponsorLead(workspaceId)) &&
+          hasSiteAccess(workspaceId, incoming().siteNumber) &&
+          trialExistsAfter(workspaceId, incoming().trialId) &&
+          subjectExistsAfter(workspaceId, incoming().subjectId);
+        allow update: if isVerifiedUser() &&
+          isValidId(workspaceId) &&
+          isValidId(stipendId) &&
+          isValidParticipantStipend(incoming(), workspaceId, stipendId) &&
+          incoming().id == existing().id &&
+          incoming().workspaceId == existing().workspaceId &&
+          incoming().trialId == existing().trialId &&
+          incoming().subjectId == existing().subjectId &&
+          incoming().subjectCode == existing().subjectCode &&
+          incoming().siteNumber == existing().siteNumber &&
+          incoming().visitCode == existing().visitCode &&
+          incoming().createdBy == existing().createdBy &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          hasSiteAccess(workspaceId, existing().siteNumber) &&
+          (!(existing().status in ['Disbursed', 'Voided']) || isSponsorLead(workspaceId)) &&
+          (!(incoming().status in ['Disbursed', 'Voided']) || isSponsorLead(workspaceId)) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['amount', 'method', 'scheduledDate', 'disbursedDate', 'status', 'notes', 'updatedAt']);
+        allow delete: if isVerifiedUser() && isValidId(workspaceId) && isValidId(stipendId) && isSponsorLead(workspaceId);
+      }
+
+      // 2n. Electronic Source (eSource) Records
+      match /eSourceRecords/{recordId} {
+        allow get: if isVerifiedUser() && isValidId(workspaceId) && isValidId(recordId) && hasSiteAccess(workspaceId, existing().siteNumber);
+        allow list: if isVerifiedUser() && resource.data.workspaceId == workspaceId && hasSiteAccess(workspaceId, resource.data.siteNumber);
+        allow create: if isVerifiedUser() &&
+          isValidId(workspaceId) &&
+          isValidId(recordId) &&
+          isValidESourceRecord(incoming(), workspaceId, recordId) &&
+          incoming().createdBy == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          (incoming().status != 'Signed' || isLeadOrPi(workspaceId)) &&
+          hasSiteAccess(workspaceId, incoming().siteNumber) &&
+          trialExistsAfter(workspaceId, incoming().trialId) &&
+          subjectExistsAfter(workspaceId, incoming().subjectId);
+        allow update: if isVerifiedUser() &&
+          isValidId(workspaceId) &&
+          isValidId(recordId) &&
+          isValidESourceRecord(incoming(), workspaceId, recordId) &&
+          incoming().id == existing().id &&
+          incoming().workspaceId == existing().workspaceId &&
+          incoming().trialId == existing().trialId &&
+          incoming().subjectId == existing().subjectId &&
+          incoming().subjectCode == existing().subjectCode &&
+          incoming().siteNumber == existing().siteNumber &&
+          incoming().createdBy == existing().createdBy &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          hasSiteAccess(workspaceId, existing().siteNumber) &&
+          (existing().status != 'Signed' || isLeadOrPi(workspaceId)) &&
+          (incoming().status != 'Signed' || isLeadOrPi(workspaceId)) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['visitCode', 'templateType', 'recordedDate', 'summaryData', 'enteredBy', 'signedBy', 'status', 'updatedAt']);
+        allow delete: if isVerifiedUser() && isValidId(workspaceId) && isValidId(recordId) && isSponsorLead(workspaceId);
+      }
+
+      // 2o. Digital eConsent Records
+      match /eConsentRecords/{consentId} {
+        allow get: if isVerifiedUser() && isValidId(workspaceId) && isValidId(consentId) && hasSiteAccess(workspaceId, existing().siteNumber);
+        allow list: if isVerifiedUser() && resource.data.workspaceId == workspaceId && hasSiteAccess(workspaceId, resource.data.siteNumber);
+        allow create: if isVerifiedUser() &&
+          isValidId(workspaceId) &&
+          isValidId(consentId) &&
+          isValidEConsentRecord(incoming(), workspaceId, consentId) &&
+          incoming().createdBy == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          hasSiteAccess(workspaceId, incoming().siteNumber) &&
+          trialExistsAfter(workspaceId, incoming().trialId) &&
+          subjectExistsAfter(workspaceId, incoming().subjectId);
+        allow update: if isVerifiedUser() &&
+          isValidId(workspaceId) &&
+          isValidId(consentId) &&
+          isValidEConsentRecord(incoming(), workspaceId, consentId) &&
+          incoming().id == existing().id &&
+          incoming().workspaceId == existing().workspaceId &&
+          incoming().trialId == existing().trialId &&
+          incoming().subjectId == existing().subjectId &&
+          incoming().subjectCode == existing().subjectCode &&
+          incoming().siteNumber == existing().siteNumber &&
+          incoming().createdBy == existing().createdBy &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          hasSiteAccess(workspaceId, existing().siteNumber) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['icfVersion', 'consentType', 'signedDate', 'participantMethod', 'status', 'updatedAt']);
+        allow delete: if isVerifiedUser() && isValidId(workspaceId) && isValidId(consentId) && isSponsorLead(workspaceId);
+      }
+
+      // 2p. Volunteer Pre-Screening Pipeline
+      match /volunteers/{volunteerId} {
+        allow get: if isVerifiedUser() && isValidId(workspaceId) && isValidId(volunteerId) && hasSiteAccess(workspaceId, existing().siteNumber);
+        allow list: if isVerifiedUser() && resource.data.workspaceId == workspaceId && hasSiteAccess(workspaceId, resource.data.siteNumber);
+        allow create: if isVerifiedUser() &&
+          isValidId(workspaceId) &&
+          isValidId(volunteerId) &&
+          isValidVolunteerCandidate(incoming(), workspaceId, volunteerId) &&
+          incoming().createdBy == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          hasSiteAccess(workspaceId, incoming().siteNumber) &&
+          trialExistsAfter(workspaceId, incoming().trialId) &&
+          siteExistsAfter(workspaceId, incoming().targetSiteId);
+        allow update: if isVerifiedUser() &&
+          isValidId(workspaceId) &&
+          isValidId(volunteerId) &&
+          isValidVolunteerCandidate(incoming(), workspaceId, volunteerId) &&
+          incoming().id == existing().id &&
+          incoming().workspaceId == existing().workspaceId &&
+          incoming().trialId == existing().trialId &&
+          incoming().targetSiteId == existing().targetSiteId &&
+          incoming().siteNumber == existing().siteNumber &&
+          incoming().candidateCode == existing().candidateCode &&
+          incoming().createdBy == existing().createdBy &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          hasSiteAccess(workspaceId, existing().siteNumber) &&
+          (existing().disposition != 'Converted' || isSponsorLead(workspaceId)) &&
+          (incoming().initials == existing().initials || isLeadOrPi(workspaceId)) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['initials', 'interestArea', 'disposition', 'screeningNotes', 'updatedAt']);
+        allow delete: if isVerifiedUser() && isValidId(workspaceId) && isValidId(volunteerId) && isSponsorLead(workspaceId);
+      }
+
+      // 2q. Participant Visit Reminders
+      match /visitReminders/{reminderId} {
+        allow get: if isVerifiedUser() && isValidId(workspaceId) && isValidId(reminderId) &&
+          hasSiteAccess(workspaceId, get(/databases/$(database)/documents/workspaces/$(workspaceId)/subjects/$(existing().subjectId)).data.siteNumber);
+        allow list: if isVerifiedUser() && resource.data.workspaceId == workspaceId && isClinicalStaff(workspaceId);
+        allow create: if isVerifiedUser() &&
+          isValidId(workspaceId) &&
+          isValidId(reminderId) &&
+          isValidVisitReminder(incoming(), workspaceId, reminderId) &&
+          incoming().createdBy == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          isClinicalStaff(workspaceId) &&
+          trialExistsAfter(workspaceId, incoming().trialId) &&
+          subjectExistsAfter(workspaceId, incoming().subjectId) &&
+          hasSiteAccess(workspaceId, getAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/subjects/$(incoming().subjectId)).data.siteNumber);
+        allow update: if isVerifiedUser() &&
+          isValidId(workspaceId) &&
+          isValidId(reminderId) &&
+          isValidVisitReminder(incoming(), workspaceId, reminderId) &&
+          incoming().id == existing().id &&
+          incoming().workspaceId == existing().workspaceId &&
+          incoming().trialId == existing().trialId &&
+          incoming().subjectId == existing().subjectId &&
+          incoming().subjectCode == existing().subjectCode &&
+          incoming().visitCode == existing().visitCode &&
+          incoming().createdBy == existing().createdBy &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          hasSiteAccess(workspaceId, get(/databases/$(database)/documents/workspaces/$(workspaceId)/subjects/$(existing().subjectId)).data.siteNumber) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['channel', 'scheduledFor', 'messagePreview', 'status', 'updatedAt']);
+        allow delete: if isVerifiedUser() && isValidId(workspaceId) && isValidId(reminderId) && isSponsorLead(workspaceId);
+      }
+
+      // 2r. Electronic Delegation of Authority (DOA) Log
+      match /delegationEntries/{entryId} {
+        allow get: if isVerifiedUser() && isValidId(workspaceId) && isValidId(entryId) && hasSiteAccess(workspaceId, existing().siteNumber);
+        allow list: if isVerifiedUser() && resource.data.workspaceId == workspaceId && hasSiteAccess(workspaceId, resource.data.siteNumber);
+        allow create: if isVerifiedUser() &&
+          isValidId(workspaceId) &&
+          isValidId(entryId) &&
+          isValidDelegationEntry(incoming(), workspaceId, entryId) &&
+          incoming().createdBy == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          (incoming().status == 'Pending Sign-Off' || isLeadOrPi(workspaceId)) &&
+          hasSiteAccess(workspaceId, incoming().siteNumber) &&
+          trialExistsAfter(workspaceId, incoming().trialId);
+        allow update: if isVerifiedUser() &&
+          isValidId(workspaceId) &&
+          isValidId(entryId) &&
+          isValidDelegationEntry(incoming(), workspaceId, entryId) &&
+          incoming().id == existing().id &&
+          incoming().workspaceId == existing().workspaceId &&
+          incoming().trialId == existing().trialId &&
+          incoming().siteNumber == existing().siteNumber &&
+          incoming().staffName == existing().staffName &&
+          incoming().createdBy == existing().createdBy &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          hasSiteAccess(workspaceId, existing().siteNumber) &&
+          (existing().status == 'Pending Sign-Off' || isLeadOrPi(workspaceId)) &&
+          (incoming().status == 'Pending Sign-Off' || isLeadOrPi(workspaceId)) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['staffRole', 'delegatedDuties', 'startDate', 'endDate', 'piApprovedBy', 'status', 'updatedAt']);
+        allow delete: if isVerifiedUser() && isValidId(workspaceId) && isValidId(entryId) && isSponsorLead(workspaceId);
+      }
+
+      // 2s. Immutable 21 CFR Part 11 Audit Trail (Append-Only)
+      match /auditLogs/{logId} {
+        allow get: if isVerifiedUser() && isValidId(workspaceId) && isValidId(logId) && isClinicalStaff(workspaceId);
+        allow list: if isVerifiedUser() && resource.data.workspaceId == workspaceId && isClinicalStaff(workspaceId);
+        allow create: if isVerifiedUser() &&
+          isValidId(workspaceId) &&
+          isValidId(logId) &&
+          isValidAuditLogEntry(incoming(), workspaceId, logId) &&
+          incoming().actorUid == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          isClinicalStaff(workspaceId);
+        allow update: if false;
+        allow delete: if false;
+      }
+
+      // 2t. Workspace Privacy & Security Governance Policy
+      match /privacyPolicies/{policyId} {
+        allow get: if isVerifiedUser() && isValidId(workspaceId) && policyId == 'config' && isClinicalStaff(workspaceId);
+        allow list: if isVerifiedUser() && resource.data.workspaceId == workspaceId && isClinicalStaff(workspaceId);
+        allow create: if isVerifiedUser() &&
+          isValidId(workspaceId) &&
+          policyId == 'config' &&
+          isValidPrivacyPolicy(incoming(), workspaceId, policyId) &&
+          incoming().updatedBy == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          isSponsorLead(workspaceId);
+        allow update: if isVerifiedUser() &&
+          isValidId(workspaceId) &&
+          policyId == 'config' &&
+          isValidPrivacyPolicy(incoming(), workspaceId, policyId) &&
+          incoming().id == existing().id &&
+          incoming().workspaceId == existing().workspaceId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedBy == request.auth.uid &&
+          incoming().updatedAt == request.time &&
+          isSponsorLead(workspaceId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'idleTimeoutMinutes', 'defaultSafeHarborExport', 'requireStrictReAuthForESign',
+            'dataRetentionYears', 'dpoContact', 'hipaaBaaStatus', 'gdprDpiaStatus',
+            'policyVersion', 'updatedBy', 'updatedAt'
+          ]);
+        allow delete: if false;
+      }
+    }
+  }
+}

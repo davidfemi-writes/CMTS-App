@@ -1,0 +1,6 @@
+{
+  "name": "Meridian CTMS",
+  "description": "Full Sponsor and Site Clinical Trial Management System for multi-center studies, subject enrollment and visit schedules, AE/SAE safety reporting, and regulatory monitoring.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

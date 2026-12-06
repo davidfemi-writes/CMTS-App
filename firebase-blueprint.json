@@ -1,0 +1,690 @@
+{
+  "entities": {
+    "UserPrivateInfo": {
+      "title": "UserPrivateInfo",
+      "description": "Private PII and active workspace preference strictly isolated to the owning user.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "minLength": 3, "maxLength": 254 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "activeWorkspaceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "privacyAttestedAt": { "type": "string", "minLength": 0, "maxLength": 40 },
+        "privacyPolicyVersion": { "type": "string", "minLength": 0, "maxLength": 24 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "activeWorkspaceId", "createdAt", "updatedAt"]
+    },
+    "WorkspacePrivacyPolicy": {
+      "title": "WorkspacePrivacyPolicy",
+      "description": "Workspace HIPAA, ICH-GCP, GDPR, and 21 CFR Part 11 privacy & security governance policy.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 32, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "idleTimeoutMinutes": { "type": "integer" },
+        "defaultSafeHarborExport": { "type": "boolean" },
+        "requireStrictReAuthForESign": { "type": "boolean" },
+        "dataRetentionYears": { "type": "integer" },
+        "dpoContact": { "type": "string", "minLength": 0, "maxLength": 160 },
+        "hipaaBaaStatus": { "type": "string", "enum": ["Active", "Pending Review"] },
+        "gdprDpiaStatus": { "type": "string", "enum": ["Completed", "Pending Review"] },
+        "policyVersion": { "type": "string", "minLength": 1, "maxLength": 24 },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "workspaceId", "idleTimeoutMinutes", "defaultSafeHarborExport", "requireStrictReAuthForESign", "dataRetentionYears", "dpoContact", "hipaaBaaStatus", "gdprDpiaStatus", "policyVersion", "updatedBy", "createdAt", "updatedAt"]
+    },
+    "Workspace": {
+      "title": "Workspace",
+      "description": "Top-level clinical operations workspace owned by a sponsor organization.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "seeded": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "ownerId", "seeded", "createdAt", "updatedAt"]
+    },
+    "WorkspaceMember": {
+      "title": "WorkspaceMember",
+      "description": "Authorized clinical team member within a workspace without PII fields.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "role": { "type": "string", "enum": ["sponsor_lead", "cra_monitor", "site_coordinator", "pi"] },
+        "assignedSiteNumber": { "type": "string", "minLength": 0, "maxLength": 32 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "workspaceId", "displayName", "role", "assignedSiteNumber", "createdAt", "updatedAt"]
+    },
+    "Trial": {
+      "title": "Trial",
+      "description": "Clinical trial protocol within a workspace.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "protocolCode": { "type": "string", "minLength": 2, "maxLength": 40, "pattern": "^[A-Z0-9\\-]+$" },
+        "title": { "type": "string", "minLength": 3, "maxLength": 200 },
+        "therapeuticArea": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "phase": { "type": "string", "enum": ["Phase I", "Phase II", "Phase III", "Phase IV"] },
+        "status": { "type": "string", "enum": ["Planning", "Recruiting", "Active", "On Hold", "Closed"] },
+        "targetEnrollment": { "type": "integer" },
+        "enrolledCount": { "type": "integer" },
+        "sponsorLead": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "startDate": { "type": "string", "minLength": 8, "maxLength": 20, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "workspaceId",
+        "protocolCode",
+        "title",
+        "therapeuticArea",
+        "phase",
+        "status",
+        "targetEnrollment",
+        "enrolledCount",
+        "sponsorLead",
+        "startDate",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ClinicalSite": {
+      "title": "ClinicalSite",
+      "description": "Investigative clinical site participating in a trial.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "trialId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "siteNumber": { "type": "string", "minLength": 2, "maxLength": 32, "pattern": "^[A-Z0-9\\-]+$" },
+        "institutionName": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "cityCountry": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "principalInvestigator": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "irbStatus": { "type": "string", "enum": ["Pending", "Submitted", "Approved", "Expired"] },
+        "status": { "type": "string", "enum": ["Pending IRB", "Initiated", "Enrolling", "Closed"] },
+        "targetEnrollment": { "type": "integer" },
+        "enrolledCount": { "type": "integer" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "workspaceId",
+        "trialId",
+        "siteNumber",
+        "institutionName",
+        "cityCountry",
+        "principalInvestigator",
+        "irbStatus",
+        "status",
+        "targetEnrollment",
+        "enrolledCount",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Subject": {
+      "title": "Subject",
+      "description": "De-identified clinical study subject.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "trialId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "siteId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "siteNumber": { "type": "string", "minLength": 2, "maxLength": 32, "pattern": "^[A-Z0-9\\-]+$" },
+        "subjectCode": { "type": "string", "minLength": 3, "maxLength": 40, "pattern": "^[A-Z0-9\\-]+$" },
+        "screeningDate": { "type": "string", "minLength": 8, "maxLength": 20, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "consentDate": { "type": "string", "minLength": 0, "maxLength": 20 },
+        "randomizationArm": { "type": "string", "enum": ["Unassigned", "Treatment A", "Placebo", "Open-Label"] },
+        "status": { "type": "string", "enum": ["Screening", "Screen Failed", "Enrolled", "Randomized", "Completed", "Withdrawn"] },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "workspaceId",
+        "trialId",
+        "siteId",
+        "siteNumber",
+        "subjectCode",
+        "screeningDate",
+        "consentDate",
+        "randomizationArm",
+        "status",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SubjectVisit": {
+      "title": "SubjectVisit",
+      "description": "Scheduled or completed clinical protocol visit for a subject.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "trialId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "subjectId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "subjectCode": { "type": "string", "minLength": 3, "maxLength": 40, "pattern": "^[A-Z0-9\\-]+$" },
+        "visitName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "visitCode": { "type": "string", "minLength": 1, "maxLength": 24, "pattern": "^[A-Z0-9\\-_]+$" },
+        "scheduledDate": { "type": "string", "minLength": 8, "maxLength": 20, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "actualDate": { "type": "string", "minLength": 0, "maxLength": 20 },
+        "windowStatus": { "type": "string", "enum": ["Scheduled", "Completed On Time", "Out of Window", "Missed"] },
+        "notes": { "type": "string", "minLength": 0, "maxLength": 600 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "workspaceId",
+        "trialId",
+        "subjectId",
+        "subjectCode",
+        "visitName",
+        "visitCode",
+        "scheduledDate",
+        "actualDate",
+        "windowStatus",
+        "notes",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AdverseEvent": {
+      "title": "AdverseEvent",
+      "description": "Adverse event (AE) or serious adverse event (SAE) safety record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "trialId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "subjectId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "subjectCode": { "type": "string", "minLength": 3, "maxLength": 40, "pattern": "^[A-Z0-9\\-]+$" },
+        "siteNumber": { "type": "string", "minLength": 2, "maxLength": 32, "pattern": "^[A-Z0-9\\-]+$" },
+        "term": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "ctcaeGrade": { "type": "string", "enum": ["Grade 1", "Grade 2", "Grade 3", "Grade 4", "Grade 5"] },
+        "seriousness": { "type": "string", "enum": ["AE", "SAE"] },
+        "causality": { "type": "string", "enum": ["Unrelated", "Unlikely", "Possible", "Probable", "Definite"] },
+        "onsetDate": { "type": "string", "minLength": 8, "maxLength": 20, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "resolutionDate": { "type": "string", "minLength": 0, "maxLength": 20 },
+        "reviewStatus": { "type": "string", "enum": ["Open", "Under Review", "Reported to IRB", "Resolved"] },
+        "description": { "type": "string", "minLength": 0, "maxLength": 800 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "workspaceId",
+        "trialId",
+        "subjectId",
+        "subjectCode",
+        "siteNumber",
+        "term",
+        "ctcaeGrade",
+        "seriousness",
+        "causality",
+        "onsetDate",
+        "resolutionDate",
+        "reviewStatus",
+        "description",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ProtocolDeviation": {
+      "title": "ProtocolDeviation",
+      "description": "Protocol deviation and CAPA remediation log.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "trialId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "siteNumber": { "type": "string", "minLength": 2, "maxLength": 32, "pattern": "^[A-Z0-9\\-]+$" },
+        "subjectCode": { "type": "string", "minLength": 2, "maxLength": 40, "pattern": "^[A-Z0-9\\-]+$" },
+        "category": { "type": "string", "enum": ["Informed Consent", "Visit Window", "Dosing", "Inclusion/Exclusion", "Lab Assessment"] },
+        "severity": { "type": "string", "enum": ["Minor", "Major", "Critical"] },
+        "detectedDate": { "type": "string", "minLength": 8, "maxLength": 20, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "status": { "type": "string", "enum": ["Open", "CAPA Active", "Closed"] },
+        "capaNotes": { "type": "string", "minLength": 2, "maxLength": 800 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "workspaceId",
+        "trialId",
+        "siteNumber",
+        "subjectCode",
+        "category",
+        "severity",
+        "detectedDate",
+        "status",
+        "capaNotes",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "RegulatoryDoc": {
+      "title": "RegulatoryDoc",
+      "description": "Regulatory eTMF document tracking entry.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "trialId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "siteNumber": { "type": "string", "minLength": 2, "maxLength": 32, "pattern": "^[A-Z0-9\\-]+$" },
+        "category": { "type": "string", "enum": ["IRB Approval", "Form FDA 1572", "Investigator Brochure", "Informed Consent", "Delegation Log", "Lab Certification"] },
+        "title": { "type": "string", "minLength": 2, "maxLength": 180 },
+        "version": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "expirationDate": { "type": "string", "minLength": 0, "maxLength": 20 },
+        "status": { "type": "string", "enum": ["Draft", "Submitted", "Approved", "Expiring"] },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "workspaceId",
+        "trialId",
+        "siteNumber",
+        "category",
+        "title",
+        "version",
+        "expirationDate",
+        "status",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MonitoringReport": {
+      "title": "MonitoringReport",
+      "description": "CRA Monitoring Visit Report (SQV, SIV, IMV, COV).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "trialId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "siteNumber": { "type": "string", "minLength": 2, "maxLength": 32, "pattern": "^[A-Z0-9\\-]+$" },
+        "visitType": { "type": "string", "enum": ["SQV", "SIV", "IMV", "COV"] },
+        "craName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "visitDate": { "type": "string", "minLength": 8, "maxLength": 20, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "openFindings": { "type": "integer" },
+        "status": { "type": "string", "enum": ["Scheduled", "Draft", "Submitted", "Signed Off"] },
+        "summary": { "type": "string", "minLength": 2, "maxLength": 1000 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "workspaceId",
+        "trialId",
+        "siteNumber",
+        "visitType",
+        "craName",
+        "visitDate",
+        "openFindings",
+        "status",
+        "summary",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SiteAudit": {
+      "title": "SiteAudit",
+      "description": "Internal clinical site audit schedule, findings log, CAPA summary, and Sponsor Lead sign-off status.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "trialId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "siteId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "siteNumber": { "type": "string", "minLength": 2, "maxLength": 32, "pattern": "^[A-Z0-9\\-]+$" },
+        "auditType": { "type": "string", "enum": ["Routine QA", "For-Cause", "Pre-Inspection", "Pharmacy & IP", "eTMF Readiness"] },
+        "leadAuditor": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "auditDate": { "type": "string", "minLength": 8, "maxLength": 20, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "findingsCount": { "type": "integer" },
+        "capaSummary": { "type": "string", "minLength": 0, "maxLength": 1000 },
+        "status": { "type": "string", "enum": ["Scheduled", "In Progress", "Findings Open", "CAPA Review", "Closed"] },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "workspaceId",
+        "trialId",
+        "siteId",
+        "siteNumber",
+        "auditType",
+        "leadAuditor",
+        "auditDate",
+        "findingsCount",
+        "capaSummary",
+        "status",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StudyTask": {
+      "title": "StudyTask",
+      "description": "Operational study task and milestone action item.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "trialId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "siteNumber": { "type": "string", "minLength": 2, "maxLength": 32, "pattern": "^[A-Z0-9\\-]+$" },
+        "title": { "type": "string", "minLength": 2, "maxLength": 180 },
+        "category": { "type": "string", "enum": ["Visit Prep", "Regulatory", "Data Query", "Monitoring", "Finance", "General"] },
+        "assigneeName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "dueDate": { "type": "string", "minLength": 8, "maxLength": 20, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "priority": { "type": "string", "enum": ["Low", "Medium", "High", "Urgent"] },
+        "status": { "type": "string", "enum": ["Open", "In Progress", "Completed"] },
+        "notes": { "type": "string", "minLength": 0, "maxLength": 600 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "workspaceId", "trialId", "siteNumber", "title", "category", "assigneeName", "dueDate", "priority", "status", "notes", "createdBy", "createdAt", "updatedAt"]
+    },
+    "StudyBudget": {
+      "title": "StudyBudget",
+      "description": "Site clinical trial budget milestone and invoice reconciliation.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "trialId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "siteId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "siteNumber": { "type": "string", "minLength": 2, "maxLength": 32, "pattern": "^[A-Z0-9\\-]+$" },
+        "milestoneName": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "category": { "type": "string", "enum": ["Site Startup", "Per-Patient Visit", "IRB Fee", "Pass-Through", "Closeout"] },
+        "allocatedAmount": { "type": "number" },
+        "invoicedAmount": { "type": "number" },
+        "paidAmount": { "type": "number" },
+        "dueDate": { "type": "string", "minLength": 8, "maxLength": 20, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "status": { "type": "string", "enum": ["Draft", "Submitted", "Approved", "Paid"] },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "workspaceId", "trialId", "siteId", "siteNumber", "milestoneName", "category", "allocatedAmount", "invoicedAmount", "paidAmount", "dueDate", "status", "createdBy", "createdAt", "updatedAt"]
+    },
+    "ParticipantStipend": {
+      "title": "ParticipantStipend",
+      "description": "Participant ePay stipend and travel reimbursement disbursement entry.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "trialId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "subjectId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "subjectCode": { "type": "string", "minLength": 3, "maxLength": 40, "pattern": "^[A-Z0-9\\-]+$" },
+        "siteNumber": { "type": "string", "minLength": 2, "maxLength": 32, "pattern": "^[A-Z0-9\\-]+$" },
+        "visitCode": { "type": "string", "minLength": 1, "maxLength": 24, "pattern": "^[A-Z0-9\\-_]+$" },
+        "amount": { "type": "number" },
+        "method": { "type": "string", "enum": ["Virtual Prepaid Card", "Direct Stipend", "Travel Reimbursement"] },
+        "scheduledDate": { "type": "string", "minLength": 8, "maxLength": 20, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "disbursedDate": { "type": "string", "minLength": 0, "maxLength": 20 },
+        "status": { "type": "string", "enum": ["Pending", "Approved", "Disbursed", "Voided"] },
+        "notes": { "type": "string", "minLength": 0, "maxLength": 600 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "workspaceId", "trialId", "subjectId", "subjectCode", "siteNumber", "visitCode", "amount", "method", "scheduledDate", "disbursedDate", "status", "notes", "createdBy", "createdAt", "updatedAt"]
+    },
+    "ESourceRecord": {
+      "title": "ESourceRecord",
+      "description": "Point-of-care electronic source capture worksheet.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "trialId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "subjectId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "subjectCode": { "type": "string", "minLength": 3, "maxLength": 40, "pattern": "^[A-Z0-9\\-]+$" },
+        "siteNumber": { "type": "string", "minLength": 2, "maxLength": 32, "pattern": "^[A-Z0-9\\-]+$" },
+        "visitCode": { "type": "string", "minLength": 1, "maxLength": 24, "pattern": "^[A-Z0-9\\-_]+$" },
+        "templateType": { "type": "string", "enum": ["Vitals & Physical", "Eligibility Check", "Lab & Biomarkers", "Concomitant Meds"] },
+        "recordedDate": { "type": "string", "minLength": 8, "maxLength": 20, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "summaryData": { "type": "string", "minLength": 2, "maxLength": 1200 },
+        "enteredBy": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "signedBy": { "type": "string", "minLength": 0, "maxLength": 120 },
+        "status": { "type": "string", "enum": ["Draft", "In Review", "Signed"] },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "workspaceId", "trialId", "subjectId", "subjectCode", "siteNumber", "visitCode", "templateType", "recordedDate", "summaryData", "enteredBy", "signedBy", "status", "createdBy", "createdAt", "updatedAt"]
+    },
+    "EConsentRecord": {
+      "title": "EConsentRecord",
+      "description": "Digital eConsent version tracking and signature record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "trialId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "subjectId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "subjectCode": { "type": "string", "minLength": 3, "maxLength": 40, "pattern": "^[A-Z0-9\\-]+$" },
+        "siteNumber": { "type": "string", "minLength": 2, "maxLength": 32, "pattern": "^[A-Z0-9\\-]+$" },
+        "icfVersion": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "consentType": { "type": "string", "enum": ["Initial ICF", "Protocol Amendment", "Sub-Study ICF"] },
+        "signedDate": { "type": "string", "minLength": 0, "maxLength": 20 },
+        "participantMethod": { "type": "string", "enum": ["Remote eConsent", "On-Site Tablet"] },
+        "status": { "type": "string", "enum": ["Pending", "Signed", "Re-Consent Required"] },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "workspaceId", "trialId", "subjectId", "subjectCode", "siteNumber", "icfVersion", "consentType", "signedDate", "participantMethod", "status", "createdBy", "createdAt", "updatedAt"]
+    },
+    "VolunteerCandidate": {
+      "title": "VolunteerCandidate",
+      "description": "Pre-screening volunteer candidate pipeline before formal subject enrollment.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "trialId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "targetSiteId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "siteNumber": { "type": "string", "minLength": 2, "maxLength": 32, "pattern": "^[A-Z0-9\\-]+$" },
+        "candidateCode": { "type": "string", "minLength": 3, "maxLength": 40, "pattern": "^[A-Z0-9\\-]+$" },
+        "initials": { "type": "string", "minLength": 1, "maxLength": 12 },
+        "interestArea": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "preScreenDate": { "type": "string", "minLength": 8, "maxLength": 20, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "disposition": { "type": "string", "enum": ["New Lead", "Pre-Qualified", "Screen Scheduled", "Ineligible", "Converted"] },
+        "screeningNotes": { "type": "string", "minLength": 0, "maxLength": 600 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "workspaceId", "trialId", "targetSiteId", "siteNumber", "candidateCode", "initials", "interestArea", "preScreenDate", "disposition", "screeningNotes", "createdBy", "createdAt", "updatedAt"]
+    },
+    "VisitReminder": {
+      "title": "VisitReminder",
+      "description": "Scheduled SMS or email participant visit reminder and confirmation status.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "trialId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "subjectId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "subjectCode": { "type": "string", "minLength": 3, "maxLength": 40, "pattern": "^[A-Z0-9\\-]+$" },
+        "visitCode": { "type": "string", "minLength": 1, "maxLength": 24, "pattern": "^[A-Z0-9\\-_]+$" },
+        "channel": { "type": "string", "enum": ["SMS", "Email", "SMS + Email"] },
+        "scheduledFor": { "type": "string", "minLength": 8, "maxLength": 20, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "messagePreview": { "type": "string", "minLength": 2, "maxLength": 400 },
+        "status": { "type": "string", "enum": ["Scheduled", "Sent", "Confirmed", "Reschedule Requested", "Cancelled"] },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "workspaceId", "trialId", "subjectId", "subjectCode", "visitCode", "channel", "scheduledFor", "messagePreview", "status", "createdBy", "createdAt", "updatedAt"]
+    },
+    "DelegationEntry": {
+      "title": "DelegationEntry",
+      "description": "Electronic Delegation of Authority (DOA) log entry with PI sign-off.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "trialId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "siteNumber": { "type": "string", "minLength": 2, "maxLength": 32, "pattern": "^[A-Z0-9\\-]+$" },
+        "staffName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "staffRole": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "delegatedDuties": { "type": "string", "minLength": 2, "maxLength": 400 },
+        "startDate": { "type": "string", "minLength": 8, "maxLength": 20, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "endDate": { "type": "string", "minLength": 0, "maxLength": 20 },
+        "piApprovedBy": { "type": "string", "minLength": 0, "maxLength": 120 },
+        "status": { "type": "string", "enum": ["Pending Sign-Off", "Active", "Revoked"] },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "workspaceId", "trialId", "siteNumber", "staffName", "staffRole", "delegatedDuties", "startDate", "endDate", "piApprovedBy", "status", "createdBy", "createdAt", "updatedAt"]
+    },
+    "AuditLogEntry": {
+      "title": "AuditLogEntry",
+      "description": "Immutable 21 CFR Part 11 workspace audit trail entry.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "module": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "action": { "type": "string", "enum": ["CREATE", "UPDATE", "SIGN_OFF", "APPROVE", "DISBURSE", "CLOSE", "CONVERT", "EXPORT", "REDACT", "ATTEST", "LOCK"] },
+        "entityType": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "entityId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "summary": { "type": "string", "minLength": 2, "maxLength": 400 },
+        "signatureMeaning": { "type": "string", "minLength": 0, "maxLength": 120 },
+        "reasonForChange": { "type": "string", "minLength": 0, "maxLength": 400 },
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "actorRole": { "type": "string", "enum": ["sponsor_lead", "cra_monitor", "site_coordinator", "pi"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "workspaceId", "module", "action", "entityType", "entityId", "summary", "actorUid", "actorName", "actorRole", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserPrivateInfo" },
+      "description": "Private user PII and active workspace pointer."
+    },
+    "/workspaces/{workspaceId}": {
+      "schema": { "$ref": "#/entities/Workspace" },
+      "description": "Clinical trial management workspace root document."
+    },
+    "/workspaces/{workspaceId}/members/{memberId}": {
+      "schema": { "$ref": "#/entities/WorkspaceMember" },
+      "description": "Workspace team members and assigned clinical roles."
+    },
+    "/workspaces/{workspaceId}/trials/{trialId}": {
+      "schema": { "$ref": "#/entities/Trial" },
+      "description": "Clinical trials belonging to the workspace."
+    },
+    "/workspaces/{workspaceId}/sites/{siteId}": {
+      "schema": { "$ref": "#/entities/ClinicalSite" },
+      "description": "Investigative sites linked to trials."
+    },
+    "/workspaces/{workspaceId}/subjects/{subjectId}": {
+      "schema": { "$ref": "#/entities/Subject" },
+      "description": "De-identified clinical subjects enrolled at sites."
+    },
+    "/workspaces/{workspaceId}/visits/{visitId}": {
+      "schema": { "$ref": "#/entities/SubjectVisit" },
+      "description": "Subject visit schedule entries."
+    },
+    "/workspaces/{workspaceId}/adverseEvents/{eventId}": {
+      "schema": { "$ref": "#/entities/AdverseEvent" },
+      "description": "Adverse events (AE) and serious adverse events (SAE)."
+    },
+    "/workspaces/{workspaceId}/deviations/{deviationId}": {
+      "schema": { "$ref": "#/entities/ProtocolDeviation" },
+      "description": "Protocol deviations and CAPA tracking."
+    },
+    "/workspaces/{workspaceId}/regulatoryDocs/{docId}": {
+      "schema": { "$ref": "#/entities/RegulatoryDoc" },
+      "description": "Regulatory eTMF documents per trial and site."
+    },
+    "/workspaces/{workspaceId}/monitoringReports/{reportId}": {
+      "schema": { "$ref": "#/entities/MonitoringReport" },
+      "description": "CRA monitoring visit reports."
+    },
+    "/workspaces/{workspaceId}/siteAudits/{auditId}": {
+      "schema": { "$ref": "#/entities/SiteAudit" },
+      "description": "Internal clinical site audits and CAPA closure records."
+    },
+    "/workspaces/{workspaceId}/studyTasks/{taskId}": {
+      "schema": { "$ref": "#/entities/StudyTask" },
+      "description": "Operational clinical study tasks."
+    },
+    "/workspaces/{workspaceId}/studyBudgets/{budgetId}": {
+      "schema": { "$ref": "#/entities/StudyBudget" },
+      "description": "Site study budgets and milestone payables."
+    },
+    "/workspaces/{workspaceId}/participantStipends/{stipendId}": {
+      "schema": { "$ref": "#/entities/ParticipantStipend" },
+      "description": "Participant ePay stipend and travel reimbursement ledger."
+    },
+    "/workspaces/{workspaceId}/eSourceRecords/{recordId}": {
+      "schema": { "$ref": "#/entities/ESourceRecord" },
+      "description": "Point-of-care electronic source worksheets."
+    },
+    "/workspaces/{workspaceId}/eConsentRecords/{consentId}": {
+      "schema": { "$ref": "#/entities/EConsentRecord" },
+      "description": "Digital eConsent version and signature log."
+    },
+    "/workspaces/{workspaceId}/volunteers/{volunteerId}": {
+      "schema": { "$ref": "#/entities/VolunteerCandidate" },
+      "description": "Pre-screening volunteer recruitment database."
+    },
+    "/workspaces/{workspaceId}/visitReminders/{reminderId}": {
+      "schema": { "$ref": "#/entities/VisitReminder" },
+      "description": "Participant SMS and email visit reminder log."
+    },
+    "/workspaces/{workspaceId}/delegationEntries/{entryId}": {
+      "schema": { "$ref": "#/entities/DelegationEntry" },
+      "description": "Electronic Delegation of Authority (DOA) log."
+    },
+    "/workspaces/{workspaceId}/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLogEntry" },
+      "description": "Append-only 21 CFR Part 11 audit trail records."
+    },
+    "/workspaces/{workspaceId}/privacyPolicies/{policyId}": {
+      "schema": { "$ref": "#/entities/WorkspacePrivacyPolicy" },
+      "description": "Workspace HIPAA/GCP/GDPR privacy and security governance configuration."
+    }
+  }
+}
